@@ -1,0 +1,301 @@
+<!--
+orientation-game.html
+Simple standalone game for orientation day.
+Generates 7 random meds from WADA list and 7 from High-risk list each round.
+Drag-and-drop or click to categorize. Shows correct answers and score on submission.
+Created by GitHub Copilot Chat Assistant.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Orientation Pharmacy Game</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;margin:16px;color:#111}
+    h1{font-size:1.4rem}
+    .board{display:flex;gap:16px;flex-wrap:wrap}
+    .column{flex:1;min-width:260px;border:1px solid #ddd;border-radius:8px;padding:12px;background:#fafafa}
+    .pile{min-height:120px;border:2px dashed #ccc;border-radius:6px;padding:8px;margin-top:8px;background:#fff}
+    .card{padding:8px;margin:6px 0;border-radius:6px;background:#f0f4ff;border:1px solid #c7d0ff;cursor:grab}
+    .card[draggable="true"]:active{cursor:grabbing}
+    .controls{margin:12px 0;display:flex;gap:8px;flex-wrap:wrap}
+    button{padding:8px 12px;border-radius:6px;border:1px solid #888;background:#fff;cursor:pointer}
+    button.primary{background:#0366d6;color:#fff;border-color:#0366d6}
+    .hidden{display:none}
+    .result{margin-top:12px;padding:8px;border-radius:6px}
+    .correct{background:#e6ffed;border:1px solid #7be19a}
+    .incorrect{background:#fff0f0;border:1px solid #ffb3b3}
+    .score{font-weight:600}
+    .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    .drop-over{outline:3px dashed #0366d6}
+    .legend{font-size:0.9rem;color:#555}
+    .card.focus{outline:3px solid #ffb703}
+    .assign-controls{display:flex;gap:6px;margin-top:6px}
+  </style>
+</head>
+<body>
+  <h1>Orientation Day: Medication Sorting Game</h1>
+  <p class="legend">Drag and drop each medication into the correct bin (WADA or High‑risk). You can also select a med and use the buttons below to assign it. Click "Show Answers" to reveal correct categories and your score.</p>
+
+  <div class="controls">
+    <button id="newGame" class="primary">New Round (random)</button>
+    <button id="submit">Show Answers & Score</button>
+    <button id="reset">Reset Placement</button>
+    <span id="status" aria-live="polite"></span>
+  </div>
+
+  <div class="board" role="application">
+    <div class="column" aria-labelledby="itemsLabel">
+      <h2 id="itemsLabel">Medications to sort</h2>
+      <div id="itemsPile" class="pile" tabindex="0" aria-label="Medications pool">
+        <!-- cards inserted here -->
+      </div>
+      <div class="assign-controls" aria-hidden="false">
+        <button id="assignWADA">Assign to WADA</button>
+        <button id="assignHigh">Assign to High‑risk</button>
+      </div>
+    </div>
+
+    <div class="column" aria-labelledby="wadaLabel">
+      <h2 id="wadaLabel">WADA</h2>
+      <div id="wadaPile" class="pile" tabindex="0" aria-label="WADA bin" data-type="wada"></div>
+    </div>
+
+    <div class="column" aria-labelledby="highLabel">
+      <h2 id="highLabel">High‑Alert / High‑Risk</h2>
+      <div id="highPile" class="pile" tabindex="0" aria-label="High risk bin" data-type="high"></div>
+    </div>
+  </div>
+
+  <div id="results" class="result hidden" aria-live="polite"></div>
+
+  <script>
+    // Lists provided by the user
+    const WADA_LIST = [
+      "Amlodipine + valsartan+ hydrochlorothiazide (10mg/160mg/12.5mg) tab",
+      "Atenolol 25mg tab",
+      "Bisoprolol fumerate 5mg tab",
+      "Cetrizine+ pseudoephedrine 120mg/5mg tab",
+      "Hydrochlorothiazide 25 mg tab",
+      "Prednisolone 1mg tab",
+      "Hydrocortisone 10mg tab",
+      "Prednisolone 5 mg tab",
+      "Pseudoephedrine 60mg tab",
+      "Methylprednisolone 4 mg tab",
+      "Prednisolone 20mg effer. Tab",
+      "Triamcinolone acetonide 0.1% dental paste",
+      "Furosemide 20mg/ml amp",
+      "Methylprednisolone succinate 125mg/ml amp",
+      "Dexamethasone 4mg/ml amp",
+      "Methylprednisolone acetate 40mg/ml vial",
+      "Hydrocortisone 100mg vial",
+      "Betamethasone 6mg/ml amp",
+      "Salbutamol0.5mg/ml amp",
+      "Mannitol 20% bottle",
+      "Betamethasone 7mg/ml amp",
+      "Salmeterol+ fluticasone 25mcg/125mcg evohaler",
+      "Triamcinolone acetate 40mg/ml amp",
+      "Methylprednisolone succinate 500mg vial",
+      "Salbutamol 5mg/ml neb.sol",
+      "Fluticasone propionate+ salmeterol 250mcg/50mcg diskus",
+      "Budesonide+ formeterol 320mcg/9mcg MDI",
+      "Fluticasone propionate+ salmeterol 500mcg/50mcg diskus",
+      "Salbutamol 100mcg/puff MDI"
+    ];
+
+    const HIGH_LIST = [
+      "Methotrexate 2.5 mg tab",
+      "Rivaroxaban 10mg tab",
+      "Rivaroxaban 15mg tab",
+      "Rivaroxaban 20mg tab",
+      "Clonidine 150mcg/ml amp",
+      "Amiodarone 150mcg/ml vial",
+      "Adenosine 3mg/ml vial",
+      "Bupivacaine 0.5% amp",
+      "Calcium chloride 10% amp",
+      "Dexmedetomidine 100mcg/ml vial",
+      "Dextrose 50% amp",
+      "Digoxin 0.5mg/2ml amp",
+      "Dopamine 40mg/ml amp",
+      "Dextrose 50% vial",
+      "Dobutamine 250mg/20ml amp",
+      "Esmolol 250mg/ml vial",
+      "Enoxaparin 80mg/0.8ml syringe",
+      "Ephedrine 30mg/ml amp",
+      "Enoxaparin 60mg/0.6ml syringe",
+      "Ketamine 50mg/ml vial",
+      "Enoxaparin 20mg/0.2ml syringe",
+      "Ketamine 10mg/ml vial",
+      "Enoxaparin 40mg/0.4ml syringe",
+      "Adrenaline (epinephrine) 1mg/10ml syringe",
+      "Lidocaine 2% syringe",
+      "Adrenaline (epinephrine) 0.3mg.0.3ml syringe",
+      "Lidocaine 2% amp",
+      "Adrenaline (epinephrine) 1mg/ml amp",
+      "Lidocaine 1% amp",
+      "Labetalol 100mg/20ml vial",
+      "Lidocaine 2%+ adrenaline 1:200,000 vial",
+      "Lidocaine 2%+ adrenaline 1:80,000 cartrid",
+      "Magnesium sulphate 50% amp",
+      "Norepinephrine 1mg/ml amp",
+      "Mepivacaine 3% cartridge",
+      "Levobupivacaine 0.5% amp",
+      "Magnesium sulphate 10% amp",
+      "Propranolol 1mg/ml amp",
+      "Promethazine 25mg/ml amp",
+      "Phenylephrine 10mg/ml amp",
+      "Propofol 1% amp",
+      "Ropivacaine 2mg/ml vial",
+      "Sevoflurane solution",
+      "Thiopental sodium 500mg vial",
+      "Tranexamic acid 100mg/ml amp",
+      "Verapamil 5mg/2ml amp",
+      "Sodium chloride 23.4% vial",
+      "Sodium chloride (hypertonic) 3% bottle",
+      "Sodium chloride 0.45% bag",
+      "Water for injection bag",
+      "D5W+ sodium chloride 0.45% bag",
+      "20 MEQ KCL in D5W+ 0.45% NaCl bag"
+    ];
+
+    // State
+    let currentCards = []; // {id,text,correctType,placedIn}
+    let selectedCardId = null;
+
+    function randSample(arr, n){
+      const copy = arr.slice();
+      for(let i=copy.length-1;i>0;i--){
+        const j=Math.floor(Math.random()*(i+1));[copy[i],copy[j]]=[copy[j],copy[i]];
+      }
+      return copy.slice(0,n);
+    }
+
+    function newRound(){
+      const wadaPick = randSample(WADA_LIST, Math.min(7,WADA_LIST.length));
+      const highPick = randSample(HIGH_LIST, Math.min(7,HIGH_LIST.length));
+      const combined = wadaPick.map(t=>({text:t,correctType:'wada'})).concat(highPick.map(t=>({text:t,correctType:'high'})));
+      // shuffle combined
+      for(let i=combined.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[combined[i],combined[j]]=[combined[j],combined[i]]}
+      currentCards = combined.map((c,idx)=>({id:'c'+idx,text:c.text,correctType:c.correctType,placedIn:null}));
+      renderCards();
+      document.getElementById('results').classList.add('hidden');
+      document.getElementById('status').textContent = '';
+    }
+
+    function renderCards(){
+      const itemsPile = document.getElementById('itemsPile');
+      const wadaPile = document.getElementById('wadaPile');
+      const highPile = document.getElementById('highPile');
+      itemsPile.innerHTML=''; wadaPile.innerHTML=''; highPile.innerHTML='';
+      currentCards.forEach(card=>{
+        const el = document.createElement('div');
+        el.className='card';
+        el.textContent = card.text;
+        el.tabIndex = 0;
+        el.setAttribute('role','button');
+        el.setAttribute('data-id',card.id);
+        el.draggable = true;
+        // drag events
+        el.addEventListener('dragstart',e=>{ e.dataTransfer.setData('text/plain',card.id); });
+        el.addEventListener('click',()=>selectCard(card.id));
+        el.addEventListener('keydown',e=>{
+          if(e.key==='Enter' || e.key===' '){ e.preventDefault(); selectCard(card.id); }
+        });
+        // place in correct pile
+        if(card.placedIn==='wada') wadaPile.appendChild(el);
+        else if(card.placedIn==='high') highPile.appendChild(el);
+        else itemsPile.appendChild(el);
+      });
+    }
+
+    // drop handlers
+    function makeDropZone(el){
+      el.addEventListener('dragover',e=>{ e.preventDefault(); el.classList.add('drop-over'); });
+      el.addEventListener('dragleave',e=>{ el.classList.remove('drop-over'); });
+      el.addEventListener('drop',e=>{
+        e.preventDefault(); el.classList.remove('drop-over');
+        const id = e.dataTransfer.getData('text/plain');
+        assignCardTo(id, el.dataset.type || null);
+      });
+
+      // keyboard support: pressing Enter when focused moves selected card here
+      el.addEventListener('keydown',e=>{
+        if((e.key==='Enter' || e.key===' ') && selectedCardId){ e.preventDefault(); assignCardTo(selectedCardId, el.dataset.type || null); }
+      });
+    }
+
+    function assignCardTo(cardId, type){
+      const card = currentCards.find(c=>c.id===cardId);
+      if(!card) return;
+      if(type==='wada' || type==='high') card.placedIn = type;
+      else card.placedIn = null; // back to pool
+      selectedCardId = null; updateSelectionUI(); renderCards();
+    }
+
+    function selectCard(cardId){
+      if(selectedCardId===cardId) selectedCardId=null; else selectedCardId=cardId;
+      updateSelectionUI();
+    }
+
+    function updateSelectionUI(){
+      document.querySelectorAll('.card').forEach(el=>{
+        if(el.dataset.id===selectedCardId){ el.classList.add('focus'); el.setAttribute('aria-pressed','true'); }
+        else { el.classList.remove('focus'); el.removeAttribute('aria-pressed'); }
+      });
+    }
+
+    function resetPlacement(){
+      currentCards.forEach(c=>c.placedIn=null);
+      selectedCardId=null; renderCards(); document.getElementById('results').classList.add('hidden');
+    }
+
+    function showResults(){
+      const resultsDiv = document.getElementById('results');
+      resultsDiv.innerHTML='';
+      let correct=0;
+      currentCards.forEach(c=>{
+        const row = document.createElement('div');
+        const placed = c.placedIn || 'pool';
+        const isCorrect = (placed==='pool') ? false : (placed===c.correctType);
+        if(isCorrect) correct++;
+        row.textContent = c.text + ' → placed: ' + placed + (isCorrect ? ' (correct)' : ' (incorrect)');
+        row.className = isCorrect ? 'correct' : 'incorrect';
+        resultsDiv.appendChild(row);
+      });
+      const score = document.createElement('div');
+      score.className='score';
+      score.textContent = `Score: ${correct} / ${currentCards.length}`;
+      resultsDiv.insertBefore(score, resultsDiv.firstChild);
+      resultsDiv.classList.remove('hidden');
+      document.getElementById('status').textContent = `You scored ${correct} out of ${currentCards.length}.`;
+      // reveal correct answers visually by marking cards
+      // highlight misplacements
+      document.querySelectorAll('.card').forEach(el=>{
+        const id = el.dataset.id; const c = currentCards.find(x=>x.id===id);
+        el.style.borderWidth='1px';
+        if(c.placedIn===c.correctType) { el.style.background='#e6ffed'; }
+        else if(c.placedIn===null) { el.style.background='#fff8dc'; }
+        else { el.style.background='#fff0f0'; }
+      });
+    }
+
+    // wire up controls
+    document.getElementById('newGame').addEventListener('click',newRound);
+    document.getElementById('reset').addEventListener('click',resetPlacement);
+    document.getElementById('submit').addEventListener('click',showResults);
+
+    makeDropZone(document.getElementById('itemsPile'));
+    makeDropZone(document.getElementById('wadaPile'));
+    makeDropZone(document.getElementById('highPile'));
+
+    // click-to-assign buttons
+    document.getElementById('assignWADA').addEventListener('click',()=>{ if(selectedCardId) assignCardTo(selectedCardId,'wada'); });
+    document.getElementById('assignHigh').addEventListener('click',()=>{ if(selectedCardId) assignCardTo(selectedCardId,'high'); });
+
+    // initialize first round
+    newRound();
+  </script>
+</body>
+</html>
