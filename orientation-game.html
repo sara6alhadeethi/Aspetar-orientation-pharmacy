@@ -1,8 +1,7 @@
 <!--
 orientation-game.html
-Updated to include third group: WADA/High-alert (both).
-Generates 7 random meds from each of WADA, High-risk, and Both lists each round (21 meds total).
-Drag-and-drop or click to categorize. Shows correct answers and score on submission.
+Updated to add Firebase leaderboard (client-side admin code), Name input, Submit Score, anonymous leaderboard and admin reveal.
+Writes full submissions to Firestore collection 'scores'. Public leaderboard shows only anonymous entries (score + timestamp).
 Created by GitHub Copilot Chat Assistant.
 -->
 
@@ -33,7 +32,13 @@ Created by GitHub Copilot Chat Assistant.
     .legend{font-size:0.9rem;color:#555}
     .card.focus{outline:3px solid #ffb703}
     .assign-controls{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+    .leaderboard{margin-top:12px;border:1px solid #eee;padding:8px;border-radius:6px;background:#fff}
+    .leaderboard h3{margin:0 0 8px 0}
+    .lb-row{padding:6px 4px;border-bottom:1px solid #f1f1f1}
   </style>
+  <!-- Firebase (compat) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
 </head>
 <body>
   <h1>Orientation Day: Medication Sorting Game</h1>
@@ -77,7 +82,38 @@ Created by GitHub Copilot Chat Assistant.
 
   <div id="results" class="result hidden" aria-live="polite"></div>
 
+  <!-- Score submission & leaderboard UI -->
+  <div style="margin-top:14px">
+    <label for="playerName">Your name (required to submit score): </label>
+    <input id="playerName" type="text" placeholder="Enter name" />
+    <button id="submitScore" class="hidden">Submit score</button>
+    <button id="adminReveal">Admin: Enter code to view full scoreboard</button>
+    <div id="leaderboard" class="leaderboard">
+      <h3>Anonymous Leaderboard (top 10)</h3>
+      <div id="lbEntries">Loading...</div>
+    </div>
+  </div>
+
   <script>
+    // Firebase config (from Firebase console) — provided by you
+    // For Firebase JS SDK v7.20.0 and later, measurementId is optional
+    const firebaseConfig = {
+      apiKey: "AIzaSyCiPZaHIcgEKoJ7AyQEPpeCgdRaMuNt8do",
+      authDomain: "orientation-leaderboard.firebaseapp.com",
+      projectId: "orientation-leaderboard",
+      storageBucket: "orientation-leaderboard.firebasestorage.app",
+      messagingSenderId: "304791550057",
+      appId: "1:304791550057:web:533844e7be4d42d9b50af8",
+      measurementId: "G-93LLKKVX9G"
+    };
+    // Initialize Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+
+    // Client-side admin code (embedded) — keep secret for classroom use
+    const ADMIN_CODE = 'A8k2m9Qx';
+    const TOP_N = 10;
+
     // Lists provided by the user
     const WADA_LIST = [
       "Amlodipine + valsartan+ hydrochlorothiazide (10mg/160mg/12.5mg) tab",
@@ -170,7 +206,7 @@ Created by GitHub Copilot Chat Assistant.
       "Esmolol 250mg/ml vial"
     ];
 
-    // Remove any duplicates across lists: ensure BOTH items are not duplicated in WADA/HIGH pools
+    // Remove duplicates
     const BOTH_SET = new Set(BOTH_LIST.map(s=>s.trim()));
     const wadaPoolMaster = WADA_LIST.filter(s=>!BOTH_SET.has(s.trim()));
     const highPoolMaster = HIGH_LIST.filter(s=>!BOTH_SET.has(s.trim()));
@@ -178,6 +214,7 @@ Created by GitHub Copilot Chat Assistant.
     // State
     let currentCards = []; // {id,text,correctType,placedIn}
     let selectedCardId = null;
+    let latestScore = 0;
 
     function randSample(arr, n){
       const copy = arr.slice();
@@ -188,7 +225,6 @@ Created by GitHub Copilot Chat Assistant.
     }
 
     function newRound(){
-      // pick 7 from each pool (or fewer if pool is small)
       const wadaPick = randSample(wadaPoolMaster, Math.min(7,wadaPoolMaster.length));
       const highPick = randSample(highPoolMaster, Math.min(7,highPoolMaster.length));
       const bothPick = randSample(BOTH_LIST, Math.min(7,BOTH_LIST.length));
@@ -198,14 +234,13 @@ Created by GitHub Copilot Chat Assistant.
       highPick.forEach(t=>combined.push({text:t,correctType:'high'}));
       bothPick.forEach(t=>combined.push({text:t,correctType:'both'}));
 
-      // shuffle combined
       for(let i=combined.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[combined[i],combined[j]]=[combined[j],combined[i]]}
       currentCards = combined.map((c,idx)=>({id:'c'+idx,text:c.text,correctType:c.correctType,placedIn:null}));
       renderCards();
       document.getElementById('results').classList.add('hidden');
       document.getElementById('status').textContent = '';
+      latestScore = 0; document.getElementById('submitScore').classList.add('hidden');
 
-      // warn if any list had fewer than 7 items
       const warnings = [];
       if(wadaPoolMaster.length < 7) warnings.push(`WADA list only has ${wadaPoolMaster.length} unique items available`);
       if(highPoolMaster.length < 7) warnings.push(`High‑risk list only has ${highPoolMaster.length} unique items available`);
@@ -227,13 +262,9 @@ Created by GitHub Copilot Chat Assistant.
         el.setAttribute('role','button');
         el.setAttribute('data-id',card.id);
         el.draggable = true;
-        // drag events
         el.addEventListener('dragstart',e=>{ e.dataTransfer.setData('text/plain',card.id); });
         el.addEventListener('click',()=>selectCard(card.id));
-        el.addEventListener('keydown',e=>{
-          if(e.key==='Enter' || e.key===' '){ e.preventDefault(); selectCard(card.id); }
-        });
-        // place in correct pile
+        el.addEventListener('keydown',e=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); selectCard(card.id); } });
         if(card.placedIn==='wada') wadaPile.appendChild(el);
         else if(card.placedIn==='high') highPile.appendChild(el);
         else if(card.placedIn==='both') bothPile.appendChild(el);
@@ -245,42 +276,21 @@ Created by GitHub Copilot Chat Assistant.
     function makeDropZone(el){
       el.addEventListener('dragover',e=>{ e.preventDefault(); el.classList.add('drop-over'); });
       el.addEventListener('dragleave',e=>{ el.classList.remove('drop-over'); });
-      el.addEventListener('drop',e=>{
-        e.preventDefault(); el.classList.remove('drop-over');
-        const id = e.dataTransfer.getData('text/plain');
-        assignCardTo(id, el.dataset.type || null);
-      });
-
-      // keyboard support: pressing Enter when focused moves selected card here
-      el.addEventListener('keydown',e=>{
-        if((e.key==='Enter' || e.key===' ') && selectedCardId){ e.preventDefault(); assignCardTo(selectedCardId, el.dataset.type || null); }
-      });
+      el.addEventListener('drop',e=>{ e.preventDefault(); el.classList.remove('drop-over'); const id = e.dataTransfer.getData('text/plain'); assignCardTo(id, el.dataset.type || null); });
+      el.addEventListener('keydown',e=>{ if((e.key==='Enter' || e.key===' ') && selectedCardId){ e.preventDefault(); assignCardTo(selectedCardId, el.dataset.type || null); } });
     }
 
     function assignCardTo(cardId, type){
       const card = currentCards.find(c=>c.id===cardId);
       if(!card) return;
       if(type==='wada' || type==='high' || type==='both') card.placedIn = type;
-      else card.placedIn = null; // back to pool
+      else card.placedIn = null;
       selectedCardId = null; updateSelectionUI(); renderCards();
     }
 
-    function selectCard(cardId){
-      if(selectedCardId===cardId) selectedCardId=null; else selectedCardId=cardId;
-      updateSelectionUI();
-    }
-
-    function updateSelectionUI(){
-      document.querySelectorAll('.card').forEach(el=>{
-        if(el.dataset.id===selectedCardId){ el.classList.add('focus'); el.setAttribute('aria-pressed','true'); }
-        else { el.classList.remove('focus'); el.removeAttribute('aria-pressed'); }
-      });
-    }
-
-    function resetPlacement(){
-      currentCards.forEach(c=>c.placedIn=null);
-      selectedCardId=null; renderCards(); document.getElementById('results').classList.add('hidden');
-    }
+    function selectCard(cardId){ if(selectedCardId===cardId) selectedCardId=null; else selectedCardId=cardId; updateSelectionUI(); }
+    function updateSelectionUI(){ document.querySelectorAll('.card').forEach(el=>{ if(el.dataset.id===selectedCardId){ el.classList.add('focus'); el.setAttribute('aria-pressed','true'); } else { el.classList.remove('focus'); el.removeAttribute('aria-pressed'); } }); }
+    function resetPlacement(){ currentCards.forEach(c=>c.placedIn=null); selectedCardId=null; renderCards(); document.getElementById('results').classList.add('hidden'); }
 
     function showResults(){
       const resultsDiv = document.getElementById('results');
@@ -301,6 +311,7 @@ Created by GitHub Copilot Chat Assistant.
       resultsDiv.insertBefore(score, resultsDiv.firstChild);
       resultsDiv.classList.remove('hidden');
       document.getElementById('status').textContent = `You scored ${correct} out of ${currentCards.length}.`;
+      latestScore = correct;
       // reveal correct answers visually by marking cards
       document.querySelectorAll('.card').forEach(el=>{
         const id = el.dataset.id; const c = currentCards.find(x=>x.id===id);
@@ -309,25 +320,86 @@ Created by GitHub Copilot Chat Assistant.
         else if(c.placedIn===null) { el.style.background='#fff8dc'; }
         else { el.style.background='#fff0f0'; }
       });
+      // show submit score button
+      document.getElementById('submitScore').classList.remove('hidden');
+    }
+
+    // leaderboard functions
+    async function submitScoreToFirestore(){
+      const name = document.getElementById('playerName').value.trim();
+      if(!name){ alert('Please enter your name before submitting.'); return; }
+      const score = Number(latestScore);
+      const total = currentCards.length;
+      if(!Number.isFinite(score)){ alert('No score to submit. Play a round first.'); return; }
+      try{
+        await db.collection('scores').add({ name: name, score: score, total: total, timestamp: firebase.firestore.FieldValue.serverTimestamp() });
+        alert('Score submitted. Thank you!');
+        loadAnonymousTopN();
+      }catch(err){ console.error(err); alert('Failed to submit score: '+err.message); }
+    }
+
+    async function loadAnonymousTopN(){
+      const lb = document.getElementById('lbEntries');
+      lb.innerHTML = 'Loading...';
+      try{
+        const q = await db.collection('scores').orderBy('score','desc').orderBy('timestamp','asc').limit(TOP_N).get();
+        if(q.empty){ lb.innerHTML = '<div class="lb-row">No scores yet.</div>'; return; }
+        lb.innerHTML = '';
+        let rank = 1;
+        q.docs.forEach(d=>{
+          const data = d.data();
+          const ts = data.timestamp && data.timestamp.toDate ? data.timestamp.toDate().toLocaleString() : '';
+          const row = document.createElement('div');
+          row.className='lb-row';
+          row.textContent = `${rank}. Score: ${data.score} / ${data.total}` + (ts ? ` — ${ts}` : '');
+          lb.appendChild(row);
+          rank++;
+        });
+      }catch(err){ console.error(err); lb.innerHTML = 'Error loading leaderboard'; }
+    }
+
+    async function revealFullScoresWithCode(){
+      const code = prompt('Enter admin code to view full scoreboard:');
+      if(!code) return;
+      if(code !== ADMIN_CODE){ alert('Wrong code'); return; }
+      // show full leaderboard (names + scores)
+      const lb = document.getElementById('lbEntries');
+      lb.innerHTML = 'Loading full scoreboard...';
+      try{
+        const q = await db.collection('scores').orderBy('score','desc').orderBy('timestamp','asc').limit(200).get();
+        if(q.empty){ lb.innerHTML = '<div class="lb-row">No scores yet.</div>'; return; }
+        lb.innerHTML = '';
+        let rank = 1;
+        q.docs.forEach(d=>{
+          const data = d.data();
+          const ts = data.timestamp && data.timestamp.toDate ? data.timestamp.toDate().toLocaleString() : '';
+          const row = document.createElement('div');
+          row.className='lb-row';
+          row.textContent = `${rank}. ${data.name} — Score: ${data.score} / ${data.total}` + (ts ? ` — ${ts}` : '');
+          lb.appendChild(row);
+          rank++;
+        });
+      }catch(err){ console.error(err); lb.innerHTML = 'Error loading full scoreboard'; }
     }
 
     // wire up controls
     document.getElementById('newGame').addEventListener('click',newRound);
     document.getElementById('reset').addEventListener('click',resetPlacement);
     document.getElementById('submit').addEventListener('click',showResults);
-
     makeDropZone(document.getElementById('itemsPile'));
     makeDropZone(document.getElementById('wadaPile'));
     makeDropZone(document.getElementById('highPile'));
     makeDropZone(document.getElementById('bothPile'));
-
-    // click-to-assign buttons
     document.getElementById('assignWADA').addEventListener('click',()=>{ if(selectedCardId) assignCardTo(selectedCardId,'wada'); });
     document.getElementById('assignHigh').addEventListener('click',()=>{ if(selectedCardId) assignCardTo(selectedCardId,'high'); });
     document.getElementById('assignBoth').addEventListener('click',()=>{ if(selectedCardId) assignCardTo(selectedCardId,'both'); });
+    document.getElementById('submitScore').addEventListener('click',submitScoreToFirestore);
+    document.getElementById('adminReveal').addEventListener('click',revealFullScoresWithCode);
 
-    // initialize first round
+    // initialize
     newRound();
+    // load leaderboard initially
+    loadAnonymousTopN();
   </script>
 </body>
 </html>
