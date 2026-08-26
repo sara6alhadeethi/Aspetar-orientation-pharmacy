@@ -1,7 +1,7 @@
 <!--
 orientation-game.html
-Simple standalone game for orientation day.
-Generates 7 random meds from WADA list and 7 from High-risk list each round.
+Updated to include third group: WADA/High-alert (both).
+Generates 7 random meds from each of WADA, High-risk, and Both lists each round (21 meds total).
 Drag-and-drop or click to categorize. Shows correct answers and score on submission.
 Created by GitHub Copilot Chat Assistant.
 -->
@@ -16,7 +16,7 @@ Created by GitHub Copilot Chat Assistant.
     body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;margin:16px;color:#111}
     h1{font-size:1.4rem}
     .board{display:flex;gap:16px;flex-wrap:wrap}
-    .column{flex:1;min-width:260px;border:1px solid #ddd;border-radius:8px;padding:12px;background:#fafafa}
+    .column{flex:1;min-width:200px;border:1px solid #ddd;border-radius:8px;padding:12px;background:#fafafa}
     .pile{min-height:120px;border:2px dashed #ccc;border-radius:6px;padding:8px;margin-top:8px;background:#fff}
     .card{padding:8px;margin:6px 0;border-radius:6px;background:#f0f4ff;border:1px solid #c7d0ff;cursor:grab}
     .card[draggable="true"]:active{cursor:grabbing}
@@ -32,12 +32,12 @@ Created by GitHub Copilot Chat Assistant.
     .drop-over{outline:3px dashed #0366d6}
     .legend{font-size:0.9rem;color:#555}
     .card.focus{outline:3px solid #ffb703}
-    .assign-controls{display:flex;gap:6px;margin-top:6px}
+    .assign-controls{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
   </style>
 </head>
 <body>
   <h1>Orientation Day: Medication Sorting Game</h1>
-  <p class="legend">Drag and drop each medication into the correct bin (WADA or High‑risk). You can also select a med and use the buttons below to assign it. Click "Show Answers" to reveal correct categories and your score.</p>
+  <p class="legend">Drag and drop each medication into the correct bin (WADA, High‑Alert, or WADA/High‑Alert). You can also select a med and use the buttons below to assign it. Click "Show Answers & Score" to reveal correct categories and your score.</p>
 
   <div class="controls">
     <button id="newGame" class="primary">New Round (random)</button>
@@ -55,6 +55,7 @@ Created by GitHub Copilot Chat Assistant.
       <div class="assign-controls" aria-hidden="false">
         <button id="assignWADA">Assign to WADA</button>
         <button id="assignHigh">Assign to High‑risk</button>
+        <button id="assignBoth">Assign to WADA/High‑alert</button>
       </div>
     </div>
 
@@ -66,6 +67,11 @@ Created by GitHub Copilot Chat Assistant.
     <div class="column" aria-labelledby="highLabel">
       <h2 id="highLabel">High‑Alert / High‑Risk</h2>
       <div id="highPile" class="pile" tabindex="0" aria-label="High risk bin" data-type="high"></div>
+    </div>
+
+    <div class="column" aria-labelledby="bothLabel">
+      <h2 id="bothLabel">WADA / High‑alert (Both)</h2>
+      <div id="bothPile" class="pile" tabindex="0" aria-label="WADA and High risk bin" data-type="both"></div>
     </div>
   </div>
 
@@ -123,27 +129,21 @@ Created by GitHub Copilot Chat Assistant.
       "Dobutamine 250mg/20ml amp",
       "Esmolol 250mg/ml vial",
       "Enoxaparin 80mg/0.8ml syringe",
-      "Ephedrine 30mg/ml amp",
       "Enoxaparin 60mg/0.6ml syringe",
       "Ketamine 50mg/ml vial",
       "Enoxaparin 20mg/0.2ml syringe",
       "Ketamine 10mg/ml vial",
       "Enoxaparin 40mg/0.4ml syringe",
-      "Adrenaline (epinephrine) 1mg/10ml syringe",
       "Lidocaine 2% syringe",
-      "Adrenaline (epinephrine) 0.3mg.0.3ml syringe",
       "Lidocaine 2% amp",
-      "Adrenaline (epinephrine) 1mg/ml amp",
       "Lidocaine 1% amp",
-      "Labetalol 100mg/20ml vial",
       "Lidocaine 2%+ adrenaline 1:200,000 vial",
-      "Lidocaine 2%+ adrenaline 1:80,000 cartrid",
+      "Lidocaine 2%+ adrenaline 1:80,000 cartridge",
       "Magnesium sulphate 50% amp",
       "Norepinephrine 1mg/ml amp",
       "Mepivacaine 3% cartridge",
       "Levobupivacaine 0.5% amp",
       "Magnesium sulphate 10% amp",
-      "Propranolol 1mg/ml amp",
       "Promethazine 25mg/ml amp",
       "Phenylephrine 10mg/ml amp",
       "Propofol 1% amp",
@@ -160,6 +160,21 @@ Created by GitHub Copilot Chat Assistant.
       "20 MEQ KCL in D5W+ 0.45% NaCl bag"
     ];
 
+    const BOTH_LIST = [
+      "Adrenaline (epinephrine) 1mg/10ml syringe",
+      "Adrenaline (epinephrine) 0.3mg.0.3ml syringe",
+      "Adrenaline (epinephrine) 1mg/ml amp",
+      "Ephedrine 30mg/ml amp",
+      "Labetalol 100mg/20ml vial",
+      "Propranolol 1mg/ml amp",
+      "Esmolol 250mg/ml vial"
+    ];
+
+    // Remove any duplicates across lists: ensure BOTH items are not duplicated in WADA/HIGH pools
+    const BOTH_SET = new Set(BOTH_LIST.map(s=>s.trim()));
+    const wadaPoolMaster = WADA_LIST.filter(s=>!BOTH_SET.has(s.trim()));
+    const highPoolMaster = HIGH_LIST.filter(s=>!BOTH_SET.has(s.trim()));
+
     // State
     let currentCards = []; // {id,text,correctType,placedIn}
     let selectedCardId = null;
@@ -173,22 +188,37 @@ Created by GitHub Copilot Chat Assistant.
     }
 
     function newRound(){
-      const wadaPick = randSample(WADA_LIST, Math.min(7,WADA_LIST.length));
-      const highPick = randSample(HIGH_LIST, Math.min(7,HIGH_LIST.length));
-      const combined = wadaPick.map(t=>({text:t,correctType:'wada'})).concat(highPick.map(t=>({text:t,correctType:'high'})));
+      // pick 7 from each pool (or fewer if pool is small)
+      const wadaPick = randSample(wadaPoolMaster, Math.min(7,wadaPoolMaster.length));
+      const highPick = randSample(highPoolMaster, Math.min(7,highPoolMaster.length));
+      const bothPick = randSample(BOTH_LIST, Math.min(7,BOTH_LIST.length));
+
+      const combined = [];
+      wadaPick.forEach(t=>combined.push({text:t,correctType:'wada'}));
+      highPick.forEach(t=>combined.push({text:t,correctType:'high'}));
+      bothPick.forEach(t=>combined.push({text:t,correctType:'both'}));
+
       // shuffle combined
       for(let i=combined.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[combined[i],combined[j]]=[combined[j],combined[i]]}
       currentCards = combined.map((c,idx)=>({id:'c'+idx,text:c.text,correctType:c.correctType,placedIn:null}));
       renderCards();
       document.getElementById('results').classList.add('hidden');
       document.getElementById('status').textContent = '';
+
+      // warn if any list had fewer than 7 items
+      const warnings = [];
+      if(wadaPoolMaster.length < 7) warnings.push(`WADA list only has ${wadaPoolMaster.length} unique items available`);
+      if(highPoolMaster.length < 7) warnings.push(`High‑risk list only has ${highPoolMaster.length} unique items available`);
+      if(BOTH_LIST.length < 7) warnings.push(`Both list only has ${BOTH_LIST.length} items available`);
+      document.getElementById('status').textContent = warnings.join('; ');
     }
 
     function renderCards(){
       const itemsPile = document.getElementById('itemsPile');
       const wadaPile = document.getElementById('wadaPile');
       const highPile = document.getElementById('highPile');
-      itemsPile.innerHTML=''; wadaPile.innerHTML=''; highPile.innerHTML='';
+      const bothPile = document.getElementById('bothPile');
+      itemsPile.innerHTML=''; wadaPile.innerHTML=''; highPile.innerHTML=''; bothPile.innerHTML='';
       currentCards.forEach(card=>{
         const el = document.createElement('div');
         el.className='card';
@@ -206,6 +236,7 @@ Created by GitHub Copilot Chat Assistant.
         // place in correct pile
         if(card.placedIn==='wada') wadaPile.appendChild(el);
         else if(card.placedIn==='high') highPile.appendChild(el);
+        else if(card.placedIn==='both') bothPile.appendChild(el);
         else itemsPile.appendChild(el);
       });
     }
@@ -229,7 +260,7 @@ Created by GitHub Copilot Chat Assistant.
     function assignCardTo(cardId, type){
       const card = currentCards.find(c=>c.id===cardId);
       if(!card) return;
-      if(type==='wada' || type==='high') card.placedIn = type;
+      if(type==='wada' || type==='high' || type==='both') card.placedIn = type;
       else card.placedIn = null; // back to pool
       selectedCardId = null; updateSelectionUI(); renderCards();
     }
@@ -271,7 +302,6 @@ Created by GitHub Copilot Chat Assistant.
       resultsDiv.classList.remove('hidden');
       document.getElementById('status').textContent = `You scored ${correct} out of ${currentCards.length}.`;
       // reveal correct answers visually by marking cards
-      // highlight misplacements
       document.querySelectorAll('.card').forEach(el=>{
         const id = el.dataset.id; const c = currentCards.find(x=>x.id===id);
         el.style.borderWidth='1px';
@@ -289,10 +319,12 @@ Created by GitHub Copilot Chat Assistant.
     makeDropZone(document.getElementById('itemsPile'));
     makeDropZone(document.getElementById('wadaPile'));
     makeDropZone(document.getElementById('highPile'));
+    makeDropZone(document.getElementById('bothPile'));
 
     // click-to-assign buttons
     document.getElementById('assignWADA').addEventListener('click',()=>{ if(selectedCardId) assignCardTo(selectedCardId,'wada'); });
     document.getElementById('assignHigh').addEventListener('click',()=>{ if(selectedCardId) assignCardTo(selectedCardId,'high'); });
+    document.getElementById('assignBoth').addEventListener('click',()=>{ if(selectedCardId) assignCardTo(selectedCardId,'both'); });
 
     // initialize first round
     newRound();
